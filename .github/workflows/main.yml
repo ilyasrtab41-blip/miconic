@@ -5,14 +5,94 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - run: chmod +x gradlew
-      - run: ./gradlew build
+      - run: git clone --depth 1 -b 1.21.11 https://github.com/FabricMC/fabric-example-mod.git mod
+      - name: write code
+        run: |
+          cat > mod/src/client/java/com/example/client/ExampleModClient.java <<'EOF'
+          package com.example.client;
+
+          import com.mojang.blaze3d.platform.InputConstants;
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.minecraft.client.KeyMapping;
+          import net.minecraft.client.Minecraft;
+          import net.minecraft.tags.ItemTags;
+          import net.minecraft.world.item.ItemStack;
+          import net.minecraft.world.item.enchantment.Enchantments;
+          import org.lwjgl.glfw.GLFW;
+
+          public class ExampleModClient implements ClientModInitializer {
+              private KeyMapping lungeKey;
+              private int previousSlot = -1;
+              private int ticks;
+              private int attackTick = -1;
+
+              @Override
+              public void onInitializeClient() {
+                  lungeKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
+                          "Auto Lunge", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_R,
+                          KeyMapping.Category.MISC));
+                  ClientTickEvents.END_CLIENT_TICK.register(this::tick);
+              }
+
+              private void tick(Minecraft mc) {
+                  boolean pressed = false;
+                  while (lungeKey.consumeClick()) pressed = true;
+
+                  if (mc.player == null) {
+                      previousSlot = -1;
+                      return;
+                  }
+
+                  if (previousSlot == -1) {
+                      if (!pressed || mc.screen != null || mc.player.isUsingItem()) return;
+                      int slot = findLungeSpear(mc);
+                      if (slot == -1) return;
+                      previousSlot = mc.player.getInventory().getSelectedSlot();
+                      mc.player.getInventory().setSelectedSlot(slot);
+                      ticks = 0;
+                      attackTick = -1;
+                      return;
+                  }
+
+                  ticks++;
+                  if (attackTick == -1) {
+                      if (mc.screen == null && mc.player.getAttackStrengthScale(0f) >= 1f) {
+                          KeyMapping.click(KeyBindingHelper.getBoundKeyOf(mc.options.keyAttack));
+                          attackTick = ticks;
+                      } else if (ticks > 40) {
+                          restore(mc);
+                      }
+                  } else if (ticks >= attackTick + 2) {
+                      restore(mc);
+                  }
+              }
+
+              private void restore(Minecraft mc) {
+                  mc.player.getInventory().setSelectedSlot(previousSlot);
+                  previousSlot = -1;
+              }
+
+              private int findLungeSpear(Minecraft mc) {
+                  for (int i = 0; i < 9; i++) {
+                      ItemStack stack = mc.player.getInventory().getItem(i);
+                      if (stack.is(ItemTags.SPEARS) && stack.getEnchantments().keySet().stream()
+                              .anyMatch(e -> e.is(Enchantments.LUNGE))) {
+                          return i;
+                      }
+                  }
+                  return -1;
+              }
+          }
+          EOF
+      - run: chmod +x gradlew && ./gradlew build
+        working-directory: mod
       - uses: actions/upload-artifact@v6
         with:
           name: Artifacts
-          path: build/libs/
+          path: mod/build/libs/
